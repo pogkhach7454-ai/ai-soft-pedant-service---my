@@ -24,6 +24,7 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [micCooldown, setMicCooldown] = useState<boolean>(false);
   const recognitionRef = useRef<any>(null);
 
   useEffect(() => {
@@ -76,6 +77,8 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
     if (isRecording) {
       setIsRecording(false);
       recognitionRef.current?.stop();
+      setMicCooldown(true);
+      setTimeout(() => setMicCooldown(false), 3000);
     } else {
       if (recognitionRef.current) {
         try {
@@ -725,9 +728,9 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
             />
             <button
               onClick={toggleRecording}
-              disabled={!isChatActive}
-              className={`p-3 rounded-lg flex items-center justify-center transition-colors shadow-sm ${isRecording ? 'bg-emerald-500 hover:bg-emerald-600 text-white animate-pulse' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'} disabled:opacity-50`}
-              title={isRecording ? 'Остановить запись' : 'Начать запись голоса'}
+              disabled={!isChatActive || micCooldown}
+              className={`p-3 rounded-lg flex items-center justify-center transition-colors shadow-sm ${isRecording || micCooldown ? 'bg-emerald-500 hover:bg-emerald-600 text-white animate-pulse' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'} disabled:opacity-50`}
+              title={isRecording ? 'Остановить запись' : micCooldown ? 'Обработка голоса...' : 'Начать запись голоса'}
             >
               <Mic className="w-5 h-5" />
             </button>
