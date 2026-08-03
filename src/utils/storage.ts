@@ -14,7 +14,6 @@ import {
   INITIAL_DIAGNOSTICS_CATALOG
 } from '../data/demoData';
 import { INITIAL_PLAN_STEPS } from '../data/planSteps';
-import { supabase } from './supabaseClient';
 
 const STORAGE_KEYS = {
   TICKETS: 'pedant_crm_tickets_v25',
@@ -184,56 +183,9 @@ export class PedantStorage {
     }
   }
 
-  static async loadApiKeysConfigFromCloud(): Promise<ApiKeysConfig | null> {
-    try {
-      const { data, error } = await supabase
-        .from('app_config')
-        .select('config_json')
-        .eq('id', 1)
-        .maybeSingle();
-
-      if (error) {
-        console.error('Supabase load error:', error);
-        return null;
-      }
-
-      if (data?.config_json) {
-        const cloudConfig = { ...DEFAULT_API_KEYS_CONFIG, ...(data.config_json as object) } as ApiKeysConfig;
-        localStorage.setItem(STORAGE_KEYS.API_KEYS_CONFIG, JSON.stringify(cloudConfig));
-        return cloudConfig;
-      }
-      return null;
-    } catch (e) {
-      console.error('Failed to load API keys config from Supabase:', e);
-      return null;
-    }
-  }
-
-  static async saveApiKeysConfigToCloud(config: ApiKeysConfig): Promise<boolean> {
-    try {
-      const { error } = await supabase
-        .from('app_config')
-        .upsert({
-          id: 1,
-          config_json: config,
-          updated_at: new Date().toISOString(),
-        });
-
-      if (error) {
-        console.error('Supabase save error:', error);
-        return false;
-      }
-      return true;
-    } catch (e) {
-      console.error('Failed to save API keys config to Supabase:', e);
-      return false;
-    }
-  }
-
   static saveApiKeysConfig(config: ApiKeysConfig): void {
     try {
       localStorage.setItem(STORAGE_KEYS.API_KEYS_CONFIG, JSON.stringify(config));
-      this.saveApiKeysConfigToCloud(config);
     } catch (e) {
       console.error('Failed to save API keys config to LocalStorage:', e);
     }

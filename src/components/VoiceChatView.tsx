@@ -17,17 +17,6 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
   const [adminPassword, setAdminPassword] = useState<string>('');
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [priceCsv, setPriceCsv] = useState<string>('');
-  const [configLoaded, setConfigLoaded] = useState<boolean>(false);
-
-  useEffect(() => {
-    (async () => {
-      const cloudConfig = await PedantStorage.loadApiKeysConfigFromCloud();
-      if (cloudConfig) {
-        setConfig(cloudConfig);
-      }
-      setConfigLoaded(true);
-    })();
-  }, []);
   
   const [isChatActive, setIsChatActive] = useState<boolean>(false);
   const [chatMessages, setChatMessages] = useState<VoiceChatMessage[]>([]);
@@ -35,7 +24,6 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   const [isRecording, setIsRecording] = useState<boolean>(false);
-  const [micCooldown, setMicCooldown] = useState<boolean>(false);
   const recognitionRef = useRef<any>(null);
 
   useEffect(() => {
@@ -88,8 +76,6 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
     if (isRecording) {
       setIsRecording(false);
       recognitionRef.current?.stop();
-      setMicCooldown(true);
-      setTimeout(() => setMicCooldown(false), 3000);
     } else {
       if (recognitionRef.current) {
         try {
@@ -161,44 +147,86 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
       return;
     }
 
+    const startAudio = (audio: HTMLAudioElement, url: string) => {
+      onReady(url, true);
+      audio.play();
+      audio.onended = onEnded;
+    };
+
     try {
-      await MultiTtsService.synthesizeAndPlay(
-        text,
-        voiceId,
-        config,
-        onReady,
-        onEnded,
-        onError
-      );
-    } catch (e: any) {
-      if (e.message?.includes('TTS_AUTH_ERROR') || e.message?.includes('TTS_MISSING_KEY')) {
-        if (onError) { onError(e); return; }
+      if (config.ttsProvider === 'openai' && config.openAiApiKey) {
+        const response = await fetch('https://api.openai.com/v1/audio/speech', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${config.openAiApiKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: 'tts-1',
+            input: text,
+            voice: 'alloy' // You can map bot voices if needed, defaulting to alloy
+          })
+        });
+
+        if (response.ok) {
+          const audioBlob = await response.blob();
+          const audioUrl = URL.createObjectURL(audioBlob);
+          const audio = new Audio(audioUrl);
+          startAudio(audio, audioUrl);
+        } else {
+          const errText = await response.text();
+          if (response.status === 401) throw new Error('TTS_AUTH_ERROR_OPENAI');
+          console.error('OpenAI TTS API Error:', errText);
+          onReady();
+          fallbackSpeech(text, onEnded);
+        }
+      } else if (config.ttsProvider !== 'openai' && config.elevenLabsApiKey) {
+        const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+          method: 'POST',
+          headers: {
+            'Accept': 'audio/mpeg',
+            'xi-api-key': config.elevenLabsApiKey,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            text: text,
+            model_id: 'eleven_multilingual_v2',
+            voice_settings: {
+              stability: 0.5,
+              similarity_boost: 0.75
+            }
+          })
+        });
+
+        if (response.ok) {
+          const audioBlob = await response.blob();
+          const audioUrl = URL.createObjectURL(audioBlob);
+          const audio = new Audio(audioUrl);
+          startAudio(audio, audioUrl);
+        } else {
+          const errText = await response.text();
+          if (response.status === 401) throw new Error('TTS_AUTH_ERROR_ELEVENLABS');
+          console.error('ElevenLabs API Error:', errText);
+          onReady();
+          fallbackSpeech(text, onEnded);
+        }
+      } else {
+        throw new Error('TTS_MISSING_KEY');
       }
-      console.error('TTS error:', e);
+    } catch (e: any) {
+      if (e.message?.includes('TTS_AUTH_ERROR') || e.message === 'TTS_MISSING_KEY') {
+        if (onError) onError(e);
+        return;
+      }
+      console.error('TTS Fetch Error:', e);
       onReady();
       fallbackSpeech(text, onEnded);
     }
   };
 
   const handleStartChat = () => {
-    const llmProvider = config.llmProvider || 'gemini';
-    const ttsProvider = config.ttsProvider || 'elevenlabs';
-    const isLlmConfigured =
-      (llmProvider === 'gemini' && !!config.geminiApiKey) ||
-      (llmProvider === 'openai' && !!config.openAiApiKey) ||
-      (llmProvider === 'anthropic' && !!config.anthropicApiKey) ||
-      (llmProvider === 'deepseek' && !!config.deepseekApiKey) ||
-      (llmProvider === 'groq' && !!config.groqApiKey) ||
-      (llmProvider === 'mistral' && !!config.mistralApiKey) ||
-      (llmProvider === 'custom' && !!config.openAiApiKey);
-    const isTtsConfigured =
-      (ttsProvider === 'elevenlabs' && !!config.elevenLabsApiKey) ||
-      (ttsProvider === 'openai' && !!config.openAiApiKey) ||
-      (ttsProvider === 'yandex' && !!config.yandexApiKey) ||
-      (ttsProvider === 'playht' && !!config.playhtApiKey) ||
-      ttsProvider === 'browser' ||
-      ttsProvider === 'silero' ||
-      ttsProvider === 'custom_tts';
+    const isLlmConfigured = config.llmProvider === 'openai' ? !!config.openAiApiKey : !!config.geminiApiKey;
+    const isTtsConfigured = config.ttsProvider === 'openai' ? !!config.openAiApiKey : !!config.elevenLabsApiKey;
     
     if (!isLlmConfigured || !isTtsConfigured) {
       setShowConfigModal(true);
@@ -277,18 +305,46 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
 
       let aiResponseText = '';
 
-      try {
-        aiResponseText = await MultiLlmService.generateResponse(
-          inputText,
-          selectedBot.systemPrompt,
-          history,
-          config
-        );
-      } catch (e: any) {
-        if (e.message?.includes('LLM_AUTH_ERROR')) {
-          throw e;
+      if (config.llmProvider === 'openai' && config.openAiApiKey) {
+        const response = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${config.openAiApiKey}`
+          },
+          body: JSON.stringify({
+            model: 'gpt-4o-mini',
+            messages: [
+              { role: 'system', content: selectedBot.systemPrompt },
+              ...history.map(m => ({ role: m.role === 'model' ? 'assistant' : m.role, content: m.text })),
+              { role: 'user', content: inputText }
+            ],
+            temperature: 0.7
+          })
+        });
+        
+        if (!response.ok) {
+           if (response.status === 401) throw new Error('LLM_AUTH_ERROR_OPENAI');
+           throw new Error('OpenAI API Error');
         }
-        throw new Error('LLM_ERROR: ' + (e.message || 'Ошибка ИИ'));
+        
+        const data = await response.json();
+        aiResponseText = data.choices[0].message.content;
+      } else {
+        // Default to Gemini
+        try {
+          aiResponseText = await GeminiAiService.callGeminiChat(
+            inputText, 
+            selectedBot.systemPrompt, 
+            history, 
+            config.geminiApiKey
+          );
+        } catch (e: any) {
+          if (e.message?.includes('API Key') || e.message?.includes('API key') || e.status === 401 || e.status === 403) {
+            throw new Error('LLM_AUTH_ERROR_GEMINI');
+          }
+          throw new Error('Gemini API Error');
+        }
       }
 
       const aiMsgId = `msg-${Date.now()}-ai`;
@@ -371,15 +427,10 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
               <select 
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
                 value={config.llmProvider || 'gemini'}
-                onChange={e => setConfig({...config, llmProvider: e.target.value as ApiKeysConfig['llmProvider']})}
+                onChange={e => setConfig({...config, llmProvider: e.target.value as 'gemini' | 'openai'})}
               >
                 <option value="gemini">Google Gemini</option>
                 <option value="openai">OpenAI (GPT-4o)</option>
-                <option value="anthropic">Anthropic (Claude)</option>
-                <option value="deepseek">DeepSeek</option>
-                <option value="groq">Groq (Llama)</option>
-                <option value="mistral">Mistral AI</option>
-                <option value="custom">Другой (OpenAI-совместимый)</option>
               </select>
             </div>
             <div>
@@ -387,18 +438,57 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
               <select 
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
                 value={config.ttsProvider || 'elevenlabs'}
-                onChange={e => setConfig({...config, ttsProvider: e.target.value as ApiKeysConfig['ttsProvider']})}
+                onChange={e => setConfig({...config, ttsProvider: e.target.value as 'elevenlabs' | 'openai'})}
               >
-                <option value="elevenlabs">ElevenLabs (основной)</option>
+                <option value="elevenlabs">ElevenLabs</option>
                 <option value="openai">OpenAI TTS</option>
-                <option value="yandex">Yandex SpeechKit</option>
-                <option value="playht">Play.ht</option>
-                <option value="browser">Браузер (бесплатно)</option>
-                <option value="silero">Silero (локальный)</option>
-                <option value="custom_tts">Другой (кастомный)</option>
               </select>
             </div>
           </div>
+
+          {(config.llmProvider === 'openai' || config.ttsProvider === 'openai') && (
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">OpenAI API Key (для GPT/TTS)</label>
+              <input 
+                type="password"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
+                value={config.openAiApiKey || ''}
+                onChange={e => setConfig({...config, openAiApiKey: e.target.value})}
+                placeholder="sk-..."
+              />
+              {config.openAiApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.openAiApiKey)}</p>}
+            </div>
+          )}
+
+          {config.ttsProvider === 'elevenlabs' && (
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">
+                ElevenLabs API Key (<a href="https://elevenlabs.io/" target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">elevenlabs.io</a>)
+              </label>
+              <input 
+                type="password"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
+                value={config.elevenLabsApiKey}
+                onChange={e => setConfig({...config, elevenLabsApiKey: e.target.value})}
+                placeholder="Введите ключ ElevenLabs..."
+              />
+              {config.elevenLabsApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.elevenLabsApiKey)}</p>}
+            </div>
+          )}
+
+          {config.llmProvider === 'gemini' && (
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Gemini API Key (для логики диалога)</label>
+              <input 
+                type="password"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
+                value={config.geminiApiKey}
+                onChange={e => setConfig({...config, geminiApiKey: e.target.value})}
+                placeholder="Введите ключ Google Gemini..."
+              />
+               {config.geminiApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.geminiApiKey)}</p>}
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-semibold text-slate-700 mb-1">Выбор ИИ-Ассистента (Топ-10 Голосов)</label>
@@ -422,159 +512,6 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
               className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 mr-2"
             />
             <label htmlFor="autoplay" className="text-sm text-slate-700">Автоматически воспроизводить голосовые ответы (Realtime Voice)</label>
-          </div>
-
-          <div className="border-t border-slate-200 pt-4 mt-4">
-            <h3 className="text-sm font-bold text-slate-800 mb-3">Ключи API</h3>
-            <p className="text-xs text-slate-500 mb-3">Ключи сохраняются в облаке и доступны с любого устройства и IP-адреса.</p>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">
-                  ElevenLabs API Key (<a href="https://elevenlabs.io/app/onboarding" target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">elevenlabs.io</a>)
-                </label>
-                <input 
-                  type="password"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                  value={config.elevenLabsApiKey}
-                  onChange={e => setConfig({...config, elevenLabsApiKey: e.target.value})}
-                  placeholder="Введите ключ ElevenLabs..."
-                />
-                {config.elevenLabsApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.elevenLabsApiKey)}</p>}
-              </div>
-
-              {config.llmProvider === 'gemini' && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">Google Gemini API Key (для логики диалога)</label>
-                  <input 
-                    type="password"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                    value={config.geminiApiKey}
-                    onChange={e => setConfig({...config, geminiApiKey: e.target.value})}
-                    placeholder="Введите ключ Google Gemini..."
-                  />
-                  {config.geminiApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.geminiApiKey)}</p>}
-                </div>
-              )}
-
-              {(config.llmProvider === 'openai' || config.ttsProvider === 'openai') && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">OpenAI API Key (для GPT/TTS)</label>
-                  <input 
-                    type="password"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                    value={config.openAiApiKey || ''}
-                    onChange={e => setConfig({...config, openAiApiKey: e.target.value})}
-                    placeholder="sk-..."
-                  />
-                  {config.openAiApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.openAiApiKey)}</p>}
-                </div>
-              )}
-
-              {config.llmProvider === 'anthropic' && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">Anthropic API Key (Claude)</label>
-                  <input 
-                    type="password"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                    value={config.anthropicApiKey || ''}
-                    onChange={e => setConfig({...config, anthropicApiKey: e.target.value})}
-                    placeholder="sk-ant-..."
-                  />
-                  {config.anthropicApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.anthropicApiKey)}</p>}
-                </div>
-              )}
-
-              {config.llmProvider === 'deepseek' && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">DeepSeek API Key</label>
-                  <input 
-                    type="password"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                    value={config.deepseekApiKey || ''}
-                    onChange={e => setConfig({...config, deepseekApiKey: e.target.value})}
-                    placeholder="Введите ключ DeepSeek..."
-                  />
-                  {config.deepseekApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.deepseekApiKey)}</p>}
-                </div>
-              )}
-
-              {config.llmProvider === 'groq' && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">Groq API Key</label>
-                  <input 
-                    type="password"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                    value={config.groqApiKey || ''}
-                    onChange={e => setConfig({...config, groqApiKey: e.target.value})}
-                    placeholder="gsk_..."
-                  />
-                  {config.groqApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.groqApiKey)}</p>}
-                </div>
-              )}
-
-              {config.llmProvider === 'mistral' && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">Mistral AI API Key</label>
-                  <input 
-                    type="password"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                    value={config.mistralApiKey || ''}
-                    onChange={e => setConfig({...config, mistralApiKey: e.target.value})}
-                    placeholder="Введите ключ Mistral AI..."
-                  />
-                  {config.mistralApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.mistralApiKey)}</p>}
-                </div>
-              )}
-
-              {config.ttsProvider === 'yandex' && (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">Yandex SpeechKit API Key</label>
-                  <input 
-                    type="password"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                    value={config.yandexApiKey || ''}
-                    onChange={e => setConfig({...config, yandexApiKey: e.target.value})}
-                    placeholder="Введите ключ Yandex..."
-                  />
-                  {config.yandexApiKey && <p className="text-xs text-slate-500 mt-1">Текущий ключ: {maskKey(config.yandexApiKey)}</p>}
-                </div>
-              )}
-
-              {config.llmProvider === 'custom' && (
-                <>
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1">API URL (OpenAI-совместимый)</label>
-                    <input 
-                      type="text"
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                      value={config.customLlmUrl || ''}
-                      onChange={e => setConfig({...config, customLlmUrl: e.target.value})}
-                      placeholder="https://api.example.com/v1/chat/completions"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1">Название модели</label>
-                    <input 
-                      type="text"
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                      value={config.customLlmModel || ''}
-                      onChange={e => setConfig({...config, customLlmModel: e.target.value})}
-                      placeholder="model-name"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1">API Key</label>
-                    <input 
-                      type="password"
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500"
-                      value={config.openAiApiKey || ''}
-                      onChange={e => setConfig({...config, openAiApiKey: e.target.value})}
-                      placeholder="Ключ для кастомного провайдера..."
-                    />
-                  </div>
-                </>
-              )}
-            </div>
           </div>
 
           <button 
@@ -788,9 +725,9 @@ export const VoiceChatView: React.FC<VoiceChatViewProps> = () => {
             />
             <button
               onClick={toggleRecording}
-              disabled={!isChatActive || micCooldown}
-              className={`p-3 rounded-lg flex items-center justify-center transition-colors shadow-sm ${isRecording || micCooldown ? 'bg-emerald-500 hover:bg-emerald-600 text-white animate-pulse' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'} disabled:opacity-50`}
-              title={isRecording ? 'Остановить запись' : micCooldown ? 'Обработка голоса...' : 'Начать запись голоса'}
+              disabled={!isChatActive}
+              className={`p-3 rounded-lg flex items-center justify-center transition-colors shadow-sm ${isRecording ? 'bg-emerald-500 hover:bg-emerald-600 text-white animate-pulse' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'} disabled:opacity-50`}
+              title={isRecording ? 'Остановить запись' : 'Начать запись голоса'}
             >
               <Mic className="w-5 h-5" />
             </button>
