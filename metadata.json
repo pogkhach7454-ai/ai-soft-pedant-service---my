@@ -1,0 +1,8 @@
+{
+  "name": "AI SOFT PEDANT SERVICE — ТЗ и Пошаговый План",
+  "description": "Интерактивный пошаговый план генерации технического задания (ТЗ) для Google AI Studio и система спецификаций проекта AI SOFT PEDANT SERVICE.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
